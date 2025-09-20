@@ -463,42 +463,85 @@ class CodecPy:
         # Handle H.265/HEVC profiles with improved parsing
         elif codec_string.startswith(('hvc1.', 'hev1.')):
             parts = codec_string.split('.')
-            if len(parts) >= 2:
+            if len(parts) >= 4:
                 try:
-                    # Format: hvc1.1.6.L150.B0 or hvc1.1.6.H150.B0
-                    if len(parts) >= 4 and any(parts[3].startswith(x) for x in ['L', 'H']):
-                        tier_indicator = parts[3][0]
-                        level_value = parts[3][1:]
+                    config_version = parts[1]
+                    profile_tier_level = parts[2]
+                    level_part = parts[3]
+                    
+                    # Parse profile_tier_level as hex value (like 60000000)
+                    if len(profile_tier_level) == 8:  # 32-bit hex value
+                        ptl_value = int(profile_tier_level, 16)
                         
-                        # Profile space and profile index mapping
+                        # Extract profile_space (bits 31-30), tier_flag (bit 29), profile_idc (bits 28-24)
+                        profile_space = (ptl_value >> 30) & 0x3
+                        tier_flag = (ptl_value >> 29) & 0x1
+                        profile_idc = (ptl_value >> 24) & 0x1F
+                        
+                        # Map profile spaces
                         profile_spaces = {
-                            '0': "General",
-                            '1': "Extended",
-                            '2': "Main",
-                            '3': "Reserved"
+                            0: "General",
+                            1: "Extended", 
+                            2: "Reserved",
+                            3: "Reserved"
                         }
                         
+                        # Map HEVC profiles
                         hevc_profiles = {
-                            '1': "Main",
-                            '2': "Main 10",
-                            '3': "Main Still Picture",
-                            '4': "RExt",
-                            '5': "High Throughput",
-                            '6': "MV-HEVC",
-                            '7': "Scalable Main",
-                            '8': "3D Main",
-                            '9': "SCC",
+                            0: "Main",  # Profile 0 is actually Main profile
+                            1: "Main",
+                            2: "Main 10",
+                            3: "Main Still Picture", 
+                            4: "RExt",
+                            5: "High Throughput",
+                            6: "Multiview Main",
+                            7: "Scalable Main",
+                            8: "3D Main",
+                            9: "Screen Content Coding",
+                            10: "Scalable RExt",
+                            11: "High Throughput Screen Content Coding"
                         }
                         
                         result.has_profile = True
-                        result.profile_space = profile_spaces.get(parts[1], f"Unknown ({parts[1]})")
-                        result.profile = hevc_profiles.get(parts[2], f"Profile {parts[2]}")
-                        result.tier = 'High' if tier_indicator == 'H' else 'Main'
-                        result.level = float(level_value) / 30
+                        result.profile_space = profile_spaces.get(profile_space, f"Unknown ({profile_space})")
+                        result.profile = hevc_profiles.get(profile_idc, f"Profile {profile_idc}")
+                        result.tier = 'High' if tier_flag else 'Main'
+                        
+                        # Extract level from level part (L150 format)
+                        if level_part.startswith(('L', 'H')):
+                            level_value = level_part[1:]
+                            result.level = float(level_value) / 30
                         
                         # Extract compatibility flags if present
                         if len(parts) >= 5 and parts[4].startswith('B'):
                             result.compatibility_flags = parts[4][1:]
+                            
+                    else:
+                        # Fallback to old parsing method for different formats
+                        if len(parts) >= 4 and any(parts[3].startswith(x) for x in ['L', 'H']):
+                            tier_indicator = parts[3][0]
+                            level_value = parts[3][1:]
+                            
+                            hevc_profiles = {
+                                '1': "Main",
+                                '2': "Main 10", 
+                                '3': "Main Still Picture",
+                                '4': "RExt",
+                                '5': "High Throughput",
+                                '6': "MV-HEVC",
+                                '7': "Scalable Main",
+                                '8': "3D Main",
+                                '9': "SCC",
+                            }
+                            
+                            result.has_profile = True
+                            result.profile = hevc_profiles.get(parts[2], f"Profile {parts[2]}")
+                            result.tier = 'High' if tier_indicator == 'H' else 'Main'
+                            result.level = float(level_value) / 30
+                            
+                            if len(parts) >= 5 and parts[4].startswith('B'):
+                                result.compatibility_flags = parts[4][1:]
+                                
                 except Exception as e:
                     cls.log.debug(f"Error parsing HEVC profile: {str(e)}")
         
@@ -590,7 +633,6 @@ class CodecPy:
                 cls.log.debug(f"Error parsing Dolby profile: {str(e)}")
                 
         return result
-
     @staticmethod
     def parse_channel_format(channels: Union[str, float, int]) -> Optional[str]:
         """
